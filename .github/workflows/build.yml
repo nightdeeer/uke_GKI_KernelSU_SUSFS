@@ -47,6 +47,11 @@ on:
         required: true
         type: boolean
         default: true
+      kp_builtin:
+        description: "内置 KernelPatch 运行时（KPM 支持，实验性源码集成）"
+        required: false
+        type: boolean
+        default: false
       use_kpm:
         required: true
         type: string
@@ -332,6 +337,10 @@ jobs:
             echo "::error::未在 $TARGET_MAKEFILE 找到规则: $OLD_RULE"
             exit 1
           fi
+
+      - name: 集成 KernelPatch 内置运行时 (KPM)
+        if: ${{ inputs.kp_builtin == true }}
+        run: bash "$GITHUB_WORKSPACE/kp_integrate.sh"
 
       - name: 提取实际子版本号
         run: |
