@@ -34,7 +34,19 @@ if ! grep -q "CFLAGS_hook/sukisu_kpm.o" "$KP_DIR/lkm/Kbuild"; then
   printf '\nCFLAGS_hook/sukisu_kpm.o += -Wno-error\n' >> "$KP_DIR/lkm/Kbuild"
 fi
 
-# 2) declare the entry point next to the other kp_lkm prototypes
+# 2) builtin 模式：KP 的全局符号会落进内核命名空间，与内核已有符号撞车。
+#    module.c 定义了 struct kp_module modules;（内核也有 modules）
+#    infra/sha256.c 定义了 sha256_init/update/final（内核 crypto 也有）
+for f in $(grep -rl --include="*.c" --include="*.h" '\bmodules\b' "$KP_DIR/lkm" 2>/dev/null); do
+  sed -i 's/\bmodules\b/kp_lkm_modules/g' "$f"
+done
+for sym in init update final; do
+  for f in $(grep -rl --include="*.c" --include="*.h" "sha256_$sym" "$KP_DIR/lkm" 2>/dev/null); do
+    sed -i "s/\bsha256_$sym\b/kp_sha256_$sym/g" "$f"
+  done
+done
+
+# 3) declare the entry point next to the other kp_lkm prototypes
 if ! grep -q "sukisu_kpm_hook_install" "$KP_DIR/lkm/include/kp_lkm.h"; then
   printf '\nint sukisu_kpm_hook_install(void);\n' >> "$KP_DIR/lkm/include/kp_lkm.h"
 fi
