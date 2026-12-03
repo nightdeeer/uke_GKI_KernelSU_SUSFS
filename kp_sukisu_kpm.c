@@ -18,11 +18,11 @@
 #include <linux/sched.h>
 #include <asm/ptrace.h>
 
-/* hook.h / log.h come from the -I paths set in lkm/Kbuild:
- *   -I lkm/include  -I ../kernel/include
+/* hook.h comes from -I ../kernel/include, kp_lkm.h from -I lkm/include.
+ * NOTE: do not include <log.h> here — kp_lkm.h already defines the same
+ * logki/logkw macros and the kernel builds with -Werror=macro-redefined.
  */
 #include <hook.h>
-#include <log.h>
 #include "../include/kp_lkm.h"
 #include "../infra/symbol_resolver.h"
 #include "../kpm/module.h"
