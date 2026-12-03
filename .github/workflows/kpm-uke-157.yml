@@ -127,24 +127,35 @@ jobs:
             --dist_dir="${{ github.workspace }}/dist"
           ls -l "${{ github.workspace }}/dist"
 
-      - name: Apply KernelPatch (KPM runtime) via patch_linux
+      - name: Apply KernelPatch (KPM runtime) with kptools-linux + kpimg e00
         run: |
+          # The 0.11-beta "patch_linux" is abandoned and silently writes only 16
+          # bytes of kpimg (version=0). The maintained tools live in
+          # SukiSU-Nova/SukiSU_patch/kpm and must be driven through kptools-linux.
+          cd "${{ github.workspace }}"
+          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU_patch.git kpsrc
+          KT="${{ github.workspace }}/kpsrc/kpm/kptools-linux"
+          KI="${{ github.workspace }}/kpsrc/kpm/kpimg"
+          chmod +x "$KT"
+          "$KT" -l -k "$KI" | head -8
+
           cd "${{ github.workspace }}/dist"
-          curl -fsSL -o patch_linux https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.11-beta/patch_linux
-          curl -fsSL -o kpimg      https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.11-beta/kpimg
-          chmod +x patch_linux
           ls -l Image
-          ./patch_linux Image
-          echo "--- patch result ---"
+          "$KT" -p -i Image -k "$KI" -o oImage 2>&1 | tail -20
+          test -f oImage || { echo "kptools did not produce oImage"; exit 1; }
           ls -l oImage
-          mv -f oImage Image
-          # KP marker must be present, otherwise the manager will still see EOPNOTSUPP
-          grep -c "KernelPatch" Image || true
+
+          # hard gate: the patched image must report a real kpimg version
+          "$KT" -l -i oImage | tee /tmp/kpinfo.txt
+          grep -q "patched=true" /tmp/kpinfo.txt || { echo "image not patched"; exit 1; }
+          grep -q "version=0x0" /tmp/kpinfo.txt && { echo "kpimg version is 0 - bad patch"; exit 1; }
+          echo "OK: kpimg applied"
 
       - name: Collect artifacts
         run: |
           mkdir -p "${{ github.workspace }}/out"
           cp "${{ github.workspace }}/dist/Image" "${{ github.workspace }}/out/Image"
+          cp "${{ github.workspace }}/dist/kernel_aarch64.config" "${{ github.workspace }}/out/" 2>/dev/null || true
           cp "${{ github.workspace }}/dist/kernel_aarch64.config" "${{ github.workspace }}/out/" 2>/dev/null || true
           cp "${{ github.workspace }}/dist/System.map" "${{ github.workspace }}/out/" 2>/dev/null || true
           cp "${{ github.workspace }}/dist/vmlinux.symvers" "${{ github.workspace }}/out/" 2>/dev/null || true
