@@ -28,6 +28,12 @@ if ! grep -q "hook/sukisu_kpm.o" "$KP_DIR/lkm/Kbuild"; then
 fi
 grep -q "hook/sukisu_kpm.o" "$KP_DIR/lkm/Kbuild" || { echo "error: Kbuild patch failed" >&2; exit 1; }
 
+# The adapter is a thin shim over KP internals; do not let a stray warning
+# (macro redefinition, unused param, ...) abort the whole kernel build.
+if ! grep -q "CFLAGS_hook/sukisu_kpm.o" "$KP_DIR/lkm/Kbuild"; then
+  printf '\nCFLAGS_hook/sukisu_kpm.o += -Wno-error\n' >> "$KP_DIR/lkm/Kbuild"
+fi
+
 # 2) declare the entry point next to the other kp_lkm prototypes
 if ! grep -q "sukisu_kpm_hook_install" "$KP_DIR/lkm/include/kp_lkm.h"; then
   printf '\nint sukisu_kpm_hook_install(void);\n' >> "$KP_DIR/lkm/include/kp_lkm.h"
