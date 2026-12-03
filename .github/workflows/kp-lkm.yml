@@ -1,38 +1,75 @@
-name: Build KernelPatch LKM (android14-6.1)
+name: Build KP kpimg and patch kernel Image
 
 on:
   workflow_dispatch:
 
 jobs:
-  build-kp-lkm:
-    name: Build kernelpatch.ko for android14-6.1
+  patch-kernel:
+    name: Build kpimg/kptools and patch Image
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/ylarod/ddk-min:android14-6.1-20260313
-      options: --privileged
     steps:
-      - name: Clone and build
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake gcc-aarch64-linux-gnu python3 unzip file
+
+      - name: Clone SukiSU KernelPatch fork
         run: |
           set -ex
-          pwd
-          ls -la "$GITHUB_WORKSPACE" | head -20
-          mount | grep -E "__w|workspace" | head -5 || true
-          git --version
-          rm -rf /tmp/kp
-          git clone --depth 1 https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git /tmp/kp
-          ls -la /tmp/kp
-          cd /tmp/kp/lkm
-          ls -la
-          CONFIG_KP_LKM=m CC=clang make -j"$(nproc)"
-          ls -la kernelpatch.ko
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          cp kernelpatch.ko "$GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko"
-          ls -la "$GITHUB_WORKSPACE/out/"
-          file "$GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko" || true
+          git clone --depth 1 https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git kp
+          ls -la kp
 
-      - name: Upload artifact
+      - name: Build kpimg
+        run: |
+          set -ex
+          cd kp/kernel
+          make clean || true
+          make TARGET_COMPILE=aarch64-linux-gnu-
+          ls -la kpimg
+          file kpimg || true
+
+      - name: Build kptools (linux)
+        run: |
+          set -ex
+          cd kp/tools
+          mkdir -p build && cd build
+          cmake ..
+          make -j"$(nproc)"
+          ls -la kptools
+          file kptools || true
+          ./kptools -v || true
+
+      - name: Download kernel artifact and extract Image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -ex
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/nightdeeer/uke_GKI_KernelSU_SUSFS/actions/artifacts/15720908061/zip -o /tmp/kernel.zip
+          unzip -o /tmp/kernel.zip -d /tmp/kout
+          ls -la /tmp/kout
+          python3 - <<'PY'
+          import struct, glob
+          p = glob.glob('/tmp/kout/*-boot.img')
+          p = [x for x in p if 'gz' not in x and 'lz4' not in x][0]
+          d = open(p, 'rb').read()
+          ks = struct.unpack_from('<I', d, 8)[0]
+          open('/tmp/Image', 'wb').write(d[0x1000:0x1000+ks])
+          print('kernel Image size:', ks)
+          PY
+
+      - name: Patch Image with kpimg
+        run: |
+          set -ex
+          kp/tools/build/kptools -p -s 123 -i /tmp/Image -k kp/kernel/kpimg -o /tmp/Image.patched
+          ls -la /tmp/Image.patched
+          kp/tools/build/kptools -l -i /tmp/Image.patched | head -20
+
+      - name: Upload patched Image
         uses: actions/upload-artifact@v4
         with:
-          name: android14-6.1-lkm
-          path: ${{ github.workspace }}/out/android14-6.1_kernelpatch.ko
+          name: kp-patched-image
+          path: |
+            /tmp/Image.patched
+            /tmp/Image
           if-no-files-found: error
