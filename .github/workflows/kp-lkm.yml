@@ -24,7 +24,7 @@ jobs:
           set -ex
           cd kp/kernel
           make clean || true
-          make TARGET_COMPILE=aarch64-linux-gnu-
+          make TARGET_COMPILE=aarch64-linux-gnu- CFLAGS='-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-outline-atomics'
           ls -la kpimg
           file kpimg || true
 
