@@ -11,31 +11,28 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android14-6.1-20260313
       options: --privileged
     steps:
-      - name: Show environment
-        run: |
-          uname -a
-          which clang llvm-strip make || true
-          echo "workspace: $GITHUB_WORKSPACE"
-          df -h / | tail -1
-
-      - name: Clone SukiSU KernelPatch fork
-        run: |
-          git clone --depth 1 https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git "$GITHUB_WORKSPACE/kp"
-
-      - name: Build kernelpatch.ko
+      - name: Clone and build
         run: |
           set -ex
-          cd "$GITHUB_WORKSPACE/kp/lkm"
+          pwd
+          ls -la "$GITHUB_WORKSPACE" | head -20
+          mount | grep -E "__w|workspace" | head -5 || true
+          git --version
+          rm -rf /tmp/kp
+          git clone --depth 1 https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git /tmp/kp
+          ls -la /tmp/kp
+          cd /tmp/kp/lkm
+          ls -la
           CONFIG_KP_LKM=m CC=clang make -j"$(nproc)"
+          ls -la kernelpatch.ko
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp kernelpatch.ko "$GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko"
-          llvm-strip -d "$GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko" || true
           ls -la "$GITHUB_WORKSPACE/out/"
           file "$GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko" || true
 
-      - name: Upload kernelpatch.ko artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: android14-6.1-lkm
-          path: $GITHUB_WORKSPACE/out/android14-6.1_kernelpatch.ko
+          path: ${{ github.workspace }}/out/android14-6.1_kernelpatch.ko
           if-no-files-found: error
