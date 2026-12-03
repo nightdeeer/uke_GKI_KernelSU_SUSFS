@@ -13,11 +13,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake gcc-aarch64-linux-gnu python3 unzip file
 
-      - name: Clone SukiSU KernelPatch fork
+      - name: Clone SukiSU KernelPatch fork (e00-era commit)
         run: |
           set -ex
-          git clone --depth 1 https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git kp
-          ls -la kp
+          git init kp
+          cd kp
+          git remote add origin https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch.git
+          git fetch --depth 1 origin d958d2582fe39f7db9d0c9435e5d5f59f8b2f0b2 || git fetch origin
+          git checkout d958d2582fe39f7db9d0c9435e5d5f59f8b2f0b2 || git checkout FETCH_HEAD
+          git log --oneline -1
+          ls -la
 
       - name: Build kpimg
         run: |
