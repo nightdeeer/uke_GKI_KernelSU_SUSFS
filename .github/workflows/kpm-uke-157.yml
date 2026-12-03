@@ -1,0 +1,158 @@
+name: Build uke 6.1.157 GKI + SukiSU + SuSFS + KPM
+
+# Xiaomi Pad 7 (uke) / HyperOS 4 / 6.1.157
+#
+# Why this exact combination:
+#   - Source is pinned to common-android14-6.1-2025-12 (= 6.1.157), which is the
+#     same kernel generation the device ships. Third-party GKI builds fail here
+#     because vendor_boot/vendor_dlkm modules are checked against symbol CRCs
+#     (CONFIG_MODVERSIONS=y); a different sublevel changes them and the system
+#     never reaches userspace.
+#   - --lto=none and --page_size=4k match the stock /proc/config.gz.
+#   - KPM needs TWO pieces: SukiSU's CONFIG_KPM (the bridge the manager talks to)
+#     and KernelPatch's runtime, which is applied post-link by patch_linux.
+#     Without the patch_linux step the manager returns "os error 95".
+
+on:
+  workflow_dispatch:
+    inputs:
+      lto:
+        description: "Kleaf LTO mode (none matches stock /proc/config.gz)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - thin
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space and configure swap
+        run: |
+          df -h
+          free -h
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          if [ ! -e /swapfile_ci ]; then
+            sudo fallocate -l 8G /swapfile_ci
+            sudo chmod 600 /swapfile_ci
+            sudo mkswap /swapfile_ci
+            sudo swapon /swapfile_ci
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          df -h
+          free -h
+
+      - name: Install build dependencies and repo tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git make gcc python-is-python3 rsync zip unzip bc bison flex libelf-dev libssl-dev cpio
+          git config --global user.name "uke-builder"
+          git config --global user.email "builder@users.noreply.github.com"
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+
+      - name: Sync AOSP GKI android14-6.1-2025-12 (6.1.157)
+        run: |
+          mkdir -p "${{ github.workspace }}/kernel_workspace"
+          cd "${{ github.workspace }}/kernel_workspace"
+          repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android14-6.1-2025-12
+          mkdir -p .repo/local_manifests
+          python3 - <<'PY'
+          xml = '''<?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remove-project name="kernel/common" />
+            <project path="common" name="kernel/common" revision="android14-6.1-2025-12" upstream="android14-6.1-2025-12" dest-branch="android14-6.1-2025-12" clone-depth="1" />
+          </manifest>
+          '''
+          import textwrap
+          with open(".repo/local_manifests/override_common.xml", "w", encoding="utf-8") as f:
+              f.write(textwrap.dedent(xml).lstrip())
+          PY
+          repo sync -c -j"$(nproc)" --no-tags --no-clone-bundle --fail-fast
+          echo "common HEAD: $(git -C common rev-parse HEAD)"
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL)' common/Makefile
+
+      - name: Clone SukiSU-Nova and susfs4ksu
+        run: |
+          cd "${{ github.workspace }}/kernel_workspace"
+          mkdir -p upstream
+          git clone --depth=1 --branch builtin https://github.com/SukiSU-Nova/SukiSU-Nova.git upstream/SukiSU-Nova
+          git clone --depth=1 --branch gki-android14-6.1 https://gitlab.com/simonpunk/susfs4ksu.git upstream/susfs4ksu
+
+      - name: Fetch helper scripts (pinned)
+        run: |
+          mkdir -p "${{ github.workspace }}/scripts"
+          BASE=https://raw.githubusercontent.com/XunYi1018/uke-sukisu-kernel/c1b6568ec9dfa553d84758f5b57106484e978042
+          curl -fsSL -o "${{ github.workspace }}/scripts/prepare_sources.py" "$BASE/scripts/prepare_sources.py"
+          wc -l "${{ github.workspace }}/scripts/prepare_sources.py"
+
+      - name: Integrate SukiSU-Nova and SuSFS
+        run: |
+          python3 "${{ github.workspace }}/scripts/prepare_sources.py" \
+            --workspace "${{ github.workspace }}/kernel_workspace" \
+            --ksu-branch builtin
+
+      - name: Force-enable KPM bridge (CONFIG_KPM)
+        run: |
+          DEF="${{ github.workspace }}/kernel_workspace/common/arch/arm64/configs/gki_defconfig"
+          echo "--- before ---"
+          grep -n "CONFIG_KPM" "$DEF" || echo "(no KPM line)"
+          sed -i 's/^# CONFIG_KPM is not set$/CONFIG_KPM=y/' "$DEF"
+          if ! grep -q '^CONFIG_KPM=y' "$DEF"; then
+            echo 'CONFIG_KPM=y' >> "$DEF"
+          fi
+          echo "--- after ---"
+          grep -n "CONFIG_KPM" "$DEF"
+          # KPM resolves kernel symbols at load time, so kallsyms must be complete.
+          grep -q '^CONFIG_KALLSYMS_ALL=y' "$DEF" || echo 'CONFIG_KALLSYMS_ALL=y' >> "$DEF"
+          echo "KPM bridge enabled"
+
+      - name: Build GKI kernel_aarch64 via Kleaf Bazel
+        run: |
+          cd "${{ github.workspace }}/kernel_workspace"
+          mkdir -p "${{ github.workspace }}/dist"
+          ./tools/bazel run \
+            --config=stamp \
+            --lto="${{ inputs.lto || 'none' }}" \
+            --page_size=4k \
+            --nokmi_symbol_list_strict_mode \
+            --nokmi_symbol_list_violations_check \
+            //common:kernel_aarch64_dist -- \
+            --dist_dir="${{ github.workspace }}/dist"
+          ls -l "${{ github.workspace }}/dist"
+
+      - name: Apply KernelPatch (KPM runtime) via patch_linux
+        run: |
+          cd "${{ github.workspace }}/dist"
+          curl -fsSL -o patch_linux https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.11-beta/patch_linux
+          curl -fsSL -o kpimg      https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.11-beta/kpimg
+          chmod +x patch_linux
+          ls -l Image
+          ./patch_linux Image
+          echo "--- patch result ---"
+          ls -l oImage
+          mv -f oImage Image
+          # KP marker must be present, otherwise the manager will still see EOPNOTSUPP
+          grep -c "KernelPatch" Image || true
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+          cp "${{ github.workspace }}/dist/Image" "${{ github.workspace }}/out/Image"
+          cp "${{ github.workspace }}/dist/kernel_aarch64.config" "${{ github.workspace }}/out/" 2>/dev/null || true
+          cp "${{ github.workspace }}/dist/System.map" "${{ github.workspace }}/out/" 2>/dev/null || true
+          cp "${{ github.workspace }}/dist/vmlinux.symvers" "${{ github.workspace }}/out/" 2>/dev/null || true
+          ls -l "${{ github.workspace }}/out"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-6.1.157-KPM
+          path: ${{ github.workspace }}/out/*
+          retention-days: 30
