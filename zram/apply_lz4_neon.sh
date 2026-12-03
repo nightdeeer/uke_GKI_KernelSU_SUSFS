@@ -91,3 +91,48 @@ echo "=== LZ4 NEON 补丁完成: ${PATCHED} 成功, ${SKIPPED} 跳过, ${FAILED}
 if [ "$FAILED" -gt 0 ]; then
   exit 1
 fi
+
+# ================================================================
+# DBG_BOOT_WATCHDOG injection (temporary, OS4 boot diagnosis)
+# Appends a self-panic watchdog to init/main.c so that a hung boot
+# dumps dmesg into pstore (ramoops console) readable next boot.
+# ================================================================
+if [ -f init/main.c ] && ! grep -q "DBG_BOOT_WATCHDOG" init/main.c; then
+  cat >> init/main.c <<'DBGEOF'
+
+/* ---- DBG_BOOT_WATCHDOG (diagnostic only) ---- */
+#include <linux/timer.h>
+#include <linux/kthread.h>
+#include <linux/delay.h>
+static void dbg_wdt_timer_fn(struct timer_list *t)
+{
+	panic("DBG_BOOT_WATCHDOG: boot hung >150s (timer)");
+}
+static int __init dbg_wdt_early_init(void)
+{
+	static struct timer_list t;
+	timer_setup(&t, dbg_wdt_timer_fn, 0);
+	t.expires = jiffies + 150 * HZ;
+	add_timer(&t);
+	pr_info("DBG_BOOT_WATCHDOG armed (150s timer)\n");
+	return 0;
+}
+early_initcall(dbg_wdt_early_init);
+static int dbg_wdt_kthread(void *data)
+{
+	ssleep(300);
+	panic("DBG_BOOT_WATCHDOG: boot hung >300s (thread)");
+	return 0;
+}
+static int __init dbg_wdt_late_init(void)
+{
+	kthread_run(dbg_wdt_kthread, NULL, "dbgwdt");
+	pr_info("DBG_BOOT_WATCHDOG armed (300s thread)\n");
+	return 0;
+}
+late_initcall(dbg_wdt_late_init);
+DBGEOF
+  echo "DBG_BOOT_WATCHDOG injected into init/main.c"
+else
+  echo "DBG_BOOT_WATCHDOG skipped (already present or init/main.c missing)"
+fi
