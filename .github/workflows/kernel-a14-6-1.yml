@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: "Sun Dec 01 08:10:00 UTC 2024"
+      kp_builtin:
+        description: "内置 KernelPatch 运行时（KPM，源码集成，实验性）"
+        required: false
+        type: boolean
+        default: false
       use_kpm:
         description: "KPM 功能（patched 尚不支持）"
         required: true
@@ -180,6 +185,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
       use_kpm: ${{ inputs.use_kpm }}
+      kp_builtin: ${{ inputs.kp_builtin || false }}
       use_rekernel: ${{ inputs.use_rekernel || false }}
       supp_op: false
       enable_susfs: ${{ !inputs.cancel_susfs }}
