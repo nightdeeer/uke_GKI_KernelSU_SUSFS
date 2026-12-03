@@ -24,12 +24,31 @@ jobs:
           git log --oneline -1
           ls -la
 
+      - name: Tweak kpimg build (shim + link flags)
+        run: |
+          set -ex
+          cd kp/kernel
+          mkdir -p patch/common
+          cat > patch/common/zz_libc_shim.c <<'SHIM'
+          typedef unsigned long size_t;
+          size_t strlen(const char *s) { const char *p = s; while (*p) p++; return (size_t)(p - s); }
+          size_t strnlen(const char *s, size_t n) { size_t i = 0; while (i < n && s[i]) i++; return i; }
+          int strcmp(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
+          int strncmp(const char *a, const char *b, size_t n) { while (n && *a && *a == *b) { a++; b++; n--; } return n ? (unsigned char)*a - (unsigned char)*b : 0; }
+          void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
+          void *memcpy(void *d, const void *s, size_t n) { unsigned char *a = d; const unsigned char *b = s; while (n--) *a++ = *b++; return d; }
+          void *memmove(void *d, const void *s, size_t n) { unsigned char *a = d; const unsigned char *b = s; if (a < b) { while (n--) *a++ = *b++; } else { a += n; b += n; while (n--) *--a = *--b; } return d; }
+          int memcmp(const void *a, const void *b, size_t n) { const unsigned char *x = a, *y = b; while (n--) { if (*x != *y) return *x - *y; x++; y++; } return 0; }
+          SHIM
+          sed -i 's/-nostdlib -static -no-pie -Tkpimg.lds/-nostdlib -static -no-pie --allow-multiple-definition -Tkpimg.lds/' Makefile
+          grep -n "allow-multiple-definition" Makefile
+
       - name: Build kpimg
         run: |
           set -ex
           cd kp/kernel
           make clean || true
-          make TARGET_COMPILE=aarch64-linux-gnu- CFLAGS='-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-outline-atomics -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=return-mismatch'
+          make TARGET_COMPILE=aarch64-linux-gnu- CFLAGS='-fno-pic -fno-pie -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-outline-atomics -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=return-mismatch'
           ls -la kpimg
           file kpimg || true
 
