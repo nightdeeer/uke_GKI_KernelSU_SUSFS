@@ -22,6 +22,11 @@ cp -r "$KP_SRC/lkm"    "$KP_DIR/lkm"
 cp    "$KP_SRC/version" "$KP_DIR/version"
 cp    "$BRIDGE"         "$KP_DIR/lkm/hook/sukisu_kpm.c"
 
+# strip .transitN.text so _transit* stays in .text (survives free_initmem)
+sed -i 's/__attribute__((section("\.transit[0-9]*\.text"))) //g' "$KP_DIR/kernel/base/hook.c"
+if grep -q 'section("\.transit' "$KP_DIR/kernel/base/hook.c"; then echo "error: transit strip failed" >&2; exit 1; fi
+
+
 # 1) register the new object in kernelpatch-objs
 if ! grep -q "hook/sukisu_kpm.o" "$KP_DIR/lkm/Kbuild"; then
   sed -i 's|^\([[:space:]]*\)hook/hook_runtime\.o \\$|\1hook/hook_runtime.o \\\n\1hook/sukisu_kpm.o \\|' "$KP_DIR/lkm/Kbuild"
