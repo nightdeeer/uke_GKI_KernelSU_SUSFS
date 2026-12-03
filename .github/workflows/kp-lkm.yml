@@ -29,7 +29,7 @@ jobs:
           set -ex
           cd kp/kernel
           make clean || true
-          make TARGET_COMPILE=aarch64-linux-gnu- CFLAGS='-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-outline-atomics'
+          make TARGET_COMPILE=aarch64-linux-gnu- CFLAGS='-fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-outline-atomics -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=return-mismatch'
           ls -la kpimg
           file kpimg || true
 
