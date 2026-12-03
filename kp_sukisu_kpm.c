@@ -18,14 +18,24 @@
 #include <linux/sched.h>
 #include <asm/ptrace.h>
 
-/* hook.h comes from -I ../kernel/include, kp_lkm.h from -I lkm/include.
- * NOTE: do not include <log.h> here — kp_lkm.h already defines the same
- * logki/logkw macros and the kernel builds with -Werror=macro-redefined.
+/* hook.h pulls in <log.h> itself, and lkm/include/kp_lkm.h defines the very
+ * same logki/logkw macros, so including both trips -Werror=macro-redefined.
+ * Mirror only the version code we need instead of the whole header.
  */
 #include <hook.h>
-#include "../include/kp_lkm.h"
 #include "../infra/symbol_resolver.h"
 #include "../kpm/module.h"
+
+#ifndef KP_LKM_MAJOR
+#define KP_LKM_MAJOR 0
+#endif
+#ifndef KP_LKM_MINOR
+#define KP_LKM_MINOR 13
+#endif
+#ifndef KP_LKM_PATCH
+#define KP_LKM_PATCH 3
+#endif
+#define SUKISU_KPVER ((KP_LKM_MAJOR << 16) | (KP_LKM_MINOR << 8) | KP_LKM_PATCH)
 
 #define SUKISU_KPM_MAGIC1      0x53554b504d000002UL
 #define SUKISU_KPM_MAGIC2      0x4b504d4252494447UL
@@ -50,7 +60,7 @@ static long sukisu_kpm_dispatch(unsigned long op, unsigned long a1,
 				unsigned long a4)
 {
 	char *out;
-	long cap, rc;
+	long cap, rc = 0;
 
 	switch (op) {
 	case SUKISU_KPM_PROBE:
@@ -93,7 +103,7 @@ static long sukisu_kpm_dispatch(unsigned long op, unsigned long a1,
 			if (rc >= cap)
 				rc = cap - 1;
 		} else {
-			rc = snprintf(out, (size_t)cap, "%x", (unsigned)kpver);
+			rc = snprintf(out, (size_t)cap, "%x", (unsigned)SUKISU_KPVER);
 		}
 		return rc >= cap ? -ENOBUFS : rc;
 
